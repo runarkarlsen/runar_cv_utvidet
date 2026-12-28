@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<!--
+  INNLOGGINGEN TIL DEN LANGE UTGAVEN AV KANAL RUNAR
+  Passordet blir aldri sendt noe sted. Det gjøres om til en nøkkel her i
+  nettleseren, og nøkkelen prøves på fila innhold.laas. Passer den, slipper du inn.
+  Glemmer du passordet, finnes det ingen bakdør. Da må siden låses på nytt.
+-->
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Kodet kanal</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: #f3ac1f radial-gradient(#e08a1a 24%, #0000 25%) 0 0/72px 72px; font: 600 18px/1.45 system-ui, sans-serif; color: #35102a; }
+  .tv { width: min(100%, 560px); padding: 22px; border-radius: 34px; background: #8d4218; box-shadow: 0 10px 0 #5f2a0e, 0 26px 50px #0005; }
+  .skjerm { position: relative; overflow: hidden; border-radius: 30px; border: 10px solid #1b0d16; background: #1b0d16; color: #fff1cf; padding: 34px clamp(18px, 6vw, 40px); }
+  /* Striper som flimrer, som en kodet kanal på 90-tallet */
+  .skjerm::before { content: ""; position: absolute; inset: -60px; opacity: .28; background: repeating-linear-gradient(2deg, #2bb3aa 0 9px, #0000 9px 17px, #c2418f 17px 23px, #0000 23px 40px); animation: flimmer 1.1s steps(7) infinite; }
+  .skjerm > * { position: relative; }
+  @keyframes flimmer { to { transform: translate(18px, 40px); } }
+  @media (prefers-reduced-motion: reduce) { .skjerm::before { animation: none; } }
+  h1 { margin: 0 0 6px; font: 900 clamp(32px, 9vw, 46px)/1.05 Impact, "Arial Black", sans-serif; letter-spacing: .01em; }
+  p { margin: 0 0 20px; }
+  label { display: block; margin-bottom: 6px; }
+  input[type=password], input[type=text] { width: 100%; font: inherit; font-size: 20px; padding: 13px 15px; border: 0; border-radius: 12px; background: #fff; color: #35102a; }
+  .valg { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 20px; font-size: 16px; }
+  .valg label { display: flex; gap: 8px; align-items: center; margin: 0; min-height: 32px; }
+  .valg input { width: 20px; height: 20px; accent-color: #2bb3aa; }
+  button { width: 100%; padding: 15px; border: 0; border-radius: 12px; background: #d8321f; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  :focus-visible { outline: 3px solid #2bb3aa; outline-offset: 3px; }
+  #melding { margin: 16px 0 0; min-height: 1.45em; color: #ffd27a; }
+</style>
+</head>
+<body>
+<main class="tv">
+  <form class="skjerm" id="skjema">
+    <h1>Kodet kanal</h1>
+    <p>Denne sendingen er bare for familien. Skriv inn passordet.</p>
+    <label for="passord">Passord</label>
+    <input type="password" id="passord" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+    <div class="valg">
+      <label><input type="checkbox" id="vis"> Vis passordet</label>
+      <label><input type="checkbox" id="husk"> Husk meg på denne maskinen</label>
+    </div>
+    <button id="inn">Slå på</button>
+    <p id="melding" role="status"></p>
+  </form>
+</main>
+<script>
+const SALT = 'kanal-runar-09d8f595335d86d53f5e94e804ce8ba4'; // ikke hemmelig. Gjør nøkkelen spesiell for akkurat denne siden
+const RUNDER = 800000; // så mange ganger kvernes passordet. Gjør gjetting svært tregt
+const hent = (id) => document.getElementById(id);
+const si = (tekst) => (hent('melding').textContent = tekst);
+
+// Åpner den lille databasen der nøkkelen lagres.
+const database = () =>
+  new Promise((ok, feil) => {
+    const db = indexedDB.open('kanal-runar', 1);
+    db.onupgradeneeded = () => db.result.createObjectStore('laas');
+    db.onsuccess = () => ok(db.result);
+    db.onerror = () => feil(db.error);
+  });
+const lagre = async (gjor) => {
+  const db = await database();
+  await new Promise((ok, feil) => {
+    const t = db.transaction('laas', 'readwrite');
+    gjor(t.objectStore('laas'));
+    t.oncomplete = ok;
+    t.onerror = () => feil(t.error);
+  });
+  db.close();
+};
+
+// Gjør passordet om til en nøkkel. Mellomrom og store bokstaver spiller ingen rolle.
+async function lagNokkel(passord) {
+  const tekst = passord.normalize('NFC').toLowerCase().replace(/[\s-]+/g, '');
+  const raa = await crypto.subtle.importKey('raw', new TextEncoder().encode(tekst), 'PBKDF2', false, ['deriveBits']);
+  const biter = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-512', salt: new TextEncoder().encode(SALT), iterations: RUNDER }, raa, 512);
+  return crypto.subtle.importKey('raw', biter.slice(0, 32), 'AES-GCM', false, ['decrypt']);
+}
+
+async function start() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext || !crypto.subtle) {
+    hent('inn').disabled = true;
+    return si('Denne nettleseren kan ikke åpne kanalen. Prøv et vanlig vindu i Chrome, Edge, Safari eller Firefox, ikke privat modus.');
+  }
+  await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+  if (location.search === '?laas') {
+    await lagre((l) => l.delete('nokkel'));
+    history.replaceState(null, '', './');
+    return si('Kanalen er låst på denne maskinen.');
+  }
+  // Er vi husket fra sist, går vi rett inn.
+  const db = await database();
+  const n = await new Promise((ok) => {
+    const s = db.transaction('laas').objectStore('laas').get('nokkel');
+    s.onsuccess = () => ok(s.result);
+    s.onerror = () => ok(null);
+  });
+  db.close();
+  if (n && n.utloper > Date.now() && (await passer(n.nokkel))) slippInn();
+}
+
+// Prøver nøkkelen på innholdslista. Feil nøkkel gir feilmelding.
+let laastListe;
+async function passer(nokkel) {
+  if (!laastListe) {
+    const svar = await fetch('innhold.laas', { cache: 'no-cache' });
+    if (!svar.ok) throw new Error('nett');
+    laastListe = await svar.arrayBuffer();
+  }
+  try {
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: laastListe.slice(0, 12) }, nokkel, laastListe.slice(12));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function slippInn() {
+  si('Bildet kommer …');
+  await navigator.serviceWorker.ready;
+  location.href = 'inne/' + location.hash;
+}
+
+hent('vis').onchange = () => (hent('passord').type = hent('vis').checked ? 'text' : 'password');
+hent('skjema').onsubmit = async (e) => {
+  e.preventDefault();
+  hent('inn').disabled = true;
+  si('Leter etter signalet …');
+  try {
+    const nokkel = await lagNokkel(hent('passord').value);
+    if (await passer(nokkel)) {
+      const timer = hent('husk').checked ? 24 * 365 : 12; // ett år, eller tolv timer
+      await lagre((l) => l.put({ nokkel, utloper: Date.now() + timer * 3600e3 }, 'nokkel'));
+      return slippInn();
+    }
+    si('Feil passord. Prøv en gang til.');
+    hent('passord').select();
+  } catch {
+    si('Fikk ikke kontakt med senderen. Sjekk nettet og prøv igjen.');
+  }
+  hent('inn').disabled = false;
+};
+start().catch(() => si('Noe gikk galt. Prøv et vanlig vindu, ikke privat modus.'));
+</script>
+</body>
+</html>
